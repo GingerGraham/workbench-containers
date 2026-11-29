@@ -4,6 +4,8 @@ All notable changes to `workbench-containers` are documented here.
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-11-29
+
 ### Changed
 
 - **`install-helm`, `install-podman` and `install-docker` on a Mac without Homebrew
