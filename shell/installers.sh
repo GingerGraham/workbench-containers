@@ -11,6 +11,19 @@
 # WORKBENCH_OS is a workbench-core Core API platform fact
 # (contracts/core-api.md), replacing the precursor's DOTFILES_OS.
 
+# _containers_brew_missing — the stop message for a macOS install
+# that needs Homebrew. `wb tools install brew` comes from workbench-distro
+# (workbench-core D134), so it is named only on a host that has it; anywhere
+# else the message links Homebrew. workbench_tools_lookup is core's own tool
+# registry lookup, and is absent when this file is sourced outside `wb tools`.
+_containers_brew_missing() {
+    if command -v workbench_tools_lookup &>/dev/null && workbench_tools_lookup brew &>/dev/null; then
+        log_error "brew is required on macOS. Install it with: wb tools install brew"
+    else
+        log_error "brew is required on macOS. Install Homebrew from https://brew.sh, then run this again."
+    fi
+}
+
 _helm-install-linux() {
     local helm_version="$1" arch asset url tmp_dir
     case "${WORKBENCH_ARCH}" in
@@ -50,7 +63,7 @@ _helm-install-linux() {
 }
 
 _helm-install-mac() {
-    command -v brew &>/dev/null || { log_error "brew is required on macOS"; return 1; }
+    command -v brew &>/dev/null || { _containers_brew_missing; return 1; }
     if command -v helm &>/dev/null; then
         brew upgrade helm
     else
@@ -266,7 +279,7 @@ _podman-install-linux() {
 }
 
 _podman-install-mac() {
-    command -v brew &>/dev/null || { log_error "brew is required on macOS"; return 1; }
+    command -v brew &>/dev/null || { _containers_brew_missing; return 1; }
     if command -v podman &>/dev/null; then
         brew upgrade podman
     else
@@ -458,7 +471,7 @@ _docker-install-linux() {
 }
 
 _docker-install-mac() {
-    command -v brew &>/dev/null || { log_error "brew is required on macOS"; return 1; }
+    command -v brew &>/dev/null || { _containers_brew_missing; return 1; }
     if brew list --cask docker &>/dev/null; then
         brew upgrade --cask docker
     else

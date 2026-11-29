@@ -4,6 +4,13 @@ All notable changes to `workbench-containers` are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- **`install-helm`, `install-podman` and `install-docker` on a Mac without Homebrew
+  now say how to get it.** The stop used to read only "brew is required on
+  macOS". On a host that has workbench-distro it now names `wb tools install
+  brew`; anywhere else it links https://brew.sh.
+
 ## [0.8.0] - 2026-11-27
 
 ### Added
