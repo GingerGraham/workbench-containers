@@ -395,12 +395,12 @@ case "${SCENARIO}" in
     k9s-fedora)
         install-k9s; rc=$?
         check "k9s/fedora: succeeds" '[ ${rc} -eq 0 ]'
-        check "k9s/fedora: upstream release from derailed/k9s, binary k9s" 'logged_f "BIN derailed/k9s /k9s_Linux_amd64\.tar\.gz\$ k9s"'
+        check "k9s/fedora: upstream release from derailed/k9s, binary k9s" 'logged_f "BIN derailed/k9s /k9s_[Ll]inux_amd64\.tar\.gz\$ k9s"'
         check "k9s/fedora: no package manager is used" '! logged "^dnf" && ! logged "^pacman"'
         ;;
     k9s-debian-arm)
         install-k9s; rc=$?
-        check "k9s/debian on arm64: the arm64 archive" 'logged_f "BIN derailed/k9s /k9s_Linux_arm64\.tar\.gz\$ k9s"'
+        check "k9s/debian on arm64: the arm64 archive" 'logged_f "BIN derailed/k9s /k9s_[Ll]inux_arm64\.tar\.gz\$ k9s"'
         ;;
     k9s-arch-package)
         install-k9s; rc=$?
@@ -458,7 +458,7 @@ case "${SCENARIO}" in
     lazydocker-fedora)
         install-lazydocker; rc=$?
         check "lazydocker/fedora: succeeds" '[ ${rc} -eq 0 ]'
-        check "lazydocker/fedora: upstream release from jesseduffield/lazydocker" 'logged_f "BIN jesseduffield/lazydocker /lazydocker_[0-9.]+_Linux_x86_64\.tar\.gz\$ lazydocker"'
+        check "lazydocker/fedora: upstream release from jesseduffield/lazydocker" 'logged_f "BIN jesseduffield/lazydocker /lazydocker_[0-9.]+_[Ll]inux_x86_64\.tar\.gz\$ lazydocker"'
         ;;
     lazydocker-offer)
         install-lazydocker; rc=$?
@@ -488,6 +488,7 @@ case "${SCENARIO}" in
         check "k9s amd64 pattern: not arm64, Darwin, the sbom or the checksums" '! _match "${_k9s}" "${_u}/k9s_Linux_arm64.tar.gz" && ! _match "${_k9s}" "${_u}/k9s_Darwin_amd64.tar.gz" && ! _match "${_k9s}" "${_u}/k9s_Linux_amd64.tar.gz.sbom.json" && ! _match "${_k9s}" "${_u}/checksums.sha256"'
         check "lazydocker x86_64 pattern: picks the Linux x86_64 archive" '_match "${_ld}" "${_u}/lazydocker_0.24.1_Linux_x86_64.tar.gz"'
         check "lazydocker x86_64 pattern: not arm64, armv6, Darwin or checksums" '! _match "${_ld}" "${_u}/lazydocker_0.24.1_Linux_arm64.tar.gz" && ! _match "${_ld}" "${_u}/lazydocker_0.24.1_Linux_armv6.tar.gz" && ! _match "${_ld}" "${_u}/lazydocker_0.24.1_Darwin_x86_64.tar.gz" && ! _match "${_ld}" "${_u}/checksums.txt"'
+        check "k9s and lazydocker patterns: also match a lowercase os name" '_match "${_k9s}" "${_u}/k9s_linux_amd64.tar.gz" && _match "${_ld}" "${_u}/lazydocker_0.24.1_linux_x86_64.tar.gz"'
         WORKBENCH_ARCH=aarch64; _k9s="$(_containers_cli_asset_regex k9s)"; _ld="$(_containers_cli_asset_regex lazydocker)"
         check "arm64 patterns: pick the arm64 archives" '_match "${_k9s}" "${_u}/k9s_Linux_arm64.tar.gz" && _match "${_ld}" "${_u}/lazydocker_0.24.1_Linux_arm64.tar.gz"'
         check "an unknown architecture has no pattern" '! WORKBENCH_ARCH=riscv64 _containers_cli_asset_regex k9s'

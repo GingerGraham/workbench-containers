@@ -604,9 +604,11 @@ _containers_gh_binary_install() {
 # _containers_cli_asset_regex <tool>
 # The release asset for this OS and architecture, as an ERE for
 # _wb_gh_release_asset_url, or nothing when the architecture is unsupported.
-# UNVERIFIED: written from the projects' usual asset names, not read from a
-# live release (workbench-core D139 brief §9 item 1). Check against each
-# repo's releases/latest before relying on it.
+# The names come from each project's .goreleaser.yml: k9s_Linux_<amd64|arm64>
+# and lazydocker_<version>_Linux_<x86_64|arm64>, as .tar.gz. A goreleaser
+# template can lowercase the OS (lazygit's does), so both spellings are
+# accepted. Names read from the source; not yet checked against a live release
+# (workbench-core D139 brief §9 item 1).
 _containers_cli_asset_regex() {
     local arch
     case "${WORKBENCH_ARCH}" in
@@ -615,10 +617,10 @@ _containers_cli_asset_regex() {
         *) return 1 ;;
     esac
     case "$1:${arch}" in
-        k9s:amd64)        printf '%s' '/k9s_Linux_amd64\.tar\.gz$' ;;
-        k9s:arm64)        printf '%s' '/k9s_Linux_arm64\.tar\.gz$' ;;
-        lazydocker:amd64) printf '%s' '/lazydocker_[0-9.]+_Linux_x86_64\.tar\.gz$' ;;
-        lazydocker:arm64) printf '%s' '/lazydocker_[0-9.]+_Linux_arm64\.tar\.gz$' ;;
+        k9s:amd64)        printf '%s' '/k9s_[Ll]inux_amd64\.tar\.gz$' ;;
+        k9s:arm64)        printf '%s' '/k9s_[Ll]inux_arm64\.tar\.gz$' ;;
+        lazydocker:amd64) printf '%s' '/lazydocker_[0-9.]+_[Ll]inux_x86_64\.tar\.gz$' ;;
+        lazydocker:arm64) printf '%s' '/lazydocker_[0-9.]+_[Ll]inux_arm64\.tar\.gz$' ;;
         *) return 1 ;;
     esac
 }
