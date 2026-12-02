@@ -582,8 +582,14 @@ _containers_gh_binary_install() {
         return 1
     fi
 
-    tmp_dir="$(mktemp -d)" || { log_error "${bin}: mktemp failed"; return 1; }
     asset="$(basename "${url}")"
+    # Name a missing unpacker here, before downloading anything, rather than
+    # report a generic "could not unpack" afterwards on a minimal host.
+    case "${asset}" in
+        *.tar.gz|*.tgz) command -v tar &>/dev/null || { log_error "${bin}: tar is required to unpack ${asset}"; return 1; } ;;
+        *.zip)          command -v unzip &>/dev/null || { log_error "${bin}: unzip is required to unpack ${asset}"; return 1; } ;;
+    esac
+    tmp_dir="$(mktemp -d)" || { log_error "${bin}: mktemp failed"; return 1; }
     _wb_fetch_verified "${url}" "${tmp_dir}/${asset}" "${digest}" || { rm -rf "${tmp_dir}"; return 1; }
 
     case "${asset}" in

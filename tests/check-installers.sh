@@ -19,7 +19,7 @@
 #   - no systemd user session, running as root, unsupported distro/OS;
 #   - installed-docker tells the real Docker CLI from the podman-docker shim;
 #   - k9s and lazydocker: brew on macOS, pacman on Arch when the repos have
-#     the package, otherwise the verified upstream release; an copy this
+#     the package, otherwise the verified upstream release; a copy this
 #     installer did not place is left alone (D110); the asset patterns pick
 #     the right archive and nothing else; no published SHA-256, no install;
 #   - the podman.socket offer: quiet without podman, as root, with a Docker
@@ -506,6 +506,14 @@ case "${SCENARIO}" in
         check "release without a published SHA-256: refused" '[ ${rc} -ne 0 ] && out_has "no published SHA-256" && out_has "refusing to install"'
         check "release without a published SHA-256: nothing downloaded" '! logged "^FETCH"'
         ;;
+    gh-no-tar)
+        # HOSTBIN has no tar: the helper names it before it downloads.
+        _wb_gh_release_asset_url() { echo "https://example.invalid/k9s_Linux_amd64.tar.gz"; }
+        _wb_gh_asset_digest() { echo 0000000000000000000000000000000000000000000000000000000000000000; }
+        _wb_fetch_verified() { echo "FETCH $*" >> "${LOG}"; }
+        _containers_gh_binary_install derailed/k9s 'k9s' k9s; rc=$?
+        check "no tar: fails naming tar, nothing downloaded" '[ ${rc} -ne 0 ] && out_has "k9s: tar is required to unpack" && ! logged "^FETCH"'
+        ;;
     gh-no-asset)
         _wb_gh_release_asset_url() { :; }
         _wb_fetch_verified() { echo "FETCH $*" >> "${LOG}"; }
@@ -680,6 +688,7 @@ run_scenario lazydocker-arch      "${ARCH[@]}"
 run_scenario asset-patterns
 run_scenario is-ours
 run_scenario gh-no-digest         REAL_BIN=1
+run_scenario gh-no-tar            REAL_BIN=1
 run_scenario gh-no-asset          REAL_BIN=1
 
 # installed-*
