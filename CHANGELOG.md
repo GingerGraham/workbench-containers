@@ -4,6 +4,24 @@ All notable changes to `workbench-containers` are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- **`wb tools install k9s` and `wb tools install lazydocker`.**
+  macOS uses Homebrew and Arch uses pacman when the repositories have the
+  package. Any other Linux gets the latest upstream release in `~/.local/bin`,
+  checked against the SHA-256 GitHub publishes for it; with none published,
+  nothing is installed. A copy of either tool on your PATH that workbench did
+  not install is left alone.
+- **`DOCKER_HOST` on a host with rootless podman and no Docker.** Docker-API
+  tools (lazydocker, docker-compose, testcontainers) now find podman through
+  its user socket. It is set only when the socket exists, no Docker daemon
+  socket exists, and neither `DOCKER_HOST` nor `DOCKER_CONTEXT` is set. A link
+  from `/run/docker.sock` to podman, from the `podman-docker` package, is not a
+  Docker daemon. `WORKBENCH_CONTAINERS_DOCKER_HOST=off` switches it off.
+- **`wb tools install podman` and `wb tools install lazydocker` offer to enable
+  `podman.socket`** for your user, on Linux, when podman has no Docker daemon
+  beside it. They ask only with a terminal; otherwise they print the command.
+
 ## [0.8.1] - 2026-11-29
 
 ### Changed
