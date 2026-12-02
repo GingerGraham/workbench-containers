@@ -17,7 +17,14 @@
 #   - docker refuses an existing podman-docker unless it is removed first;
 #   - docker already installed: packages updated, daemon setup left alone;
 #   - no systemd user session, running as root, unsupported distro/OS;
-#   - installed-docker tells the real Docker CLI from the podman-docker shim.
+#   - installed-docker tells the real Docker CLI from the podman-docker shim;
+#   - k9s and lazydocker: brew on macOS, pacman on Arch when the repos have
+#     the package, otherwise the verified upstream release; a copy this
+#     installer did not place is left alone (D110); the asset patterns pick
+#     the right archive and nothing else; no published SHA-256, no install;
+#   - the podman.socket offer: quiet without podman, as root, with a Docker
+#     socket, on macOS or when the socket is already active; with no systemd
+#     user session it prints the command; it asks only with a terminal.
 # shellcheck disable=SC2016  # the fakes are written from single-quoted scripts on purpose
 set -uo pipefail
 
@@ -39,7 +46,7 @@ trap 'rm -rf "${WORK}"' EXIT
 # fakes below.
 HOSTBIN="${WORK}/hostbin"
 mkdir -p "${HOSTBIN}"
-for _t in cp cat cut grep head sed awk tr basename dirname; do
+for _t in cp cat cut grep head sed awk tr basename dirname readlink; do
     _p="$(command -v "${_t}")" || { echo "FAIL: host tool ${_t} not found"; exit 1; }
     ln -s "${_p}" "${HOSTBIN}/${_t}"
 done
@@ -63,21 +70,30 @@ printf '#!/bin/sh\nexec "$@"\n' > "${FAKES}/elev"; chmod +x "${FAKES}/elev"
 # A package install of Docker puts a docker binary on the scenario's PATH,
 # so the "no docker before, docker after" order is real.
 _pm_install_hook='case " $* " in *" docker-ce "*|*" docker "*) cp "$DOCKER_TEMPLATE" "$SCN_BIN/docker" ;; esac
-case " $* " in *" podman "*) cp "$FAKE_PODMAN" "$SCN_BIN/podman" ;; esac'
+case " $* " in *" podman "*) cp "$FAKE_PODMAN" "$SCN_BIN/podman" ;; esac
+case " $* " in *" k9s "*) cp "$FAKE_PODMAN" "$SCN_BIN/k9s" ;; esac
+case " $* " in *" lazydocker "*) cp "$FAKE_PODMAN" "$SCN_BIN/lazydocker" ;; esac'
 _fake dnf "${_pm_install_hook}"
 _fake yum "${_pm_install_hook}"
 _fake apt-get "${_pm_install_hook}"
 _fake pacman '[ "$1" = "-Q" ] && { grep -qx "$2" "$INSTALLED"; exit $?; }
+[ "$1" = "-Si" ] && exit 0
 '"${_pm_install_hook}"
 _fake rpm '[ "$1" = "-q" ] && { grep -qx "$2" "$INSTALLED"; exit $?; }'
 _fake dpkg '[ "$1" = "--print-architecture" ] && { echo amd64; exit 0; }
 [ "$1" = "-s" ] && { grep -qx "$2" "$INSTALLED" && echo "Status: install ok installed"; grep -qx "$2" "$INSTALLED"; exit $?; }'
-_fake brew '[ "$1" = "list" ] && { for a in "$@"; do last="$a"; done; grep -qx "$last" "$INSTALLED"; exit $?; }'
-_fake systemctl '[ "$1" = "--user" ] && [ "$2" = "show-environment" ] && exit "${SYSTEMD_USER_RC:-0}"'
+_fake brew '[ "$1" = "list" ] && { for a in "$@"; do last="$a"; done; grep -qx "$last" "$INSTALLED"; exit $?; }
+[ "$1" = "outdated" ] && { [ -n "$BREW_OUTDATED" ] && echo "$BREW_OUTDATED"; exit 0; }
+[ "$1" = "--prefix" ] && { echo "$BREW_PREFIX"; exit 0; }
+case " $* " in *" k9s "*) cp "$FAKE_PODMAN" "$SCN_BIN/k9s" ;; esac
+case " $* " in *" lazydocker "*) cp "$FAKE_PODMAN" "$SCN_BIN/lazydocker" ;; esac'
+_fake systemctl '[ "$1" = "--user" ] && [ "$2" = "show-environment" ] && exit "${SYSTEMD_USER_RC:-0}"
+[ "$2" = "is-active" ] && { [ -n "$SOCKET_ACTIVE" ] && echo active; exit 0; }'
 _fake loginctl
 _fake usermod
 _fake rm
 _fake podman
+_fake curl 'echo "{}"'
 _fake dockerd-rootless-setuptool.sh
 _fake id '[ "$1" = "-un" ] && { echo tester; exit 0; }
 [ "$1" = "-u" ] && { echo "${FAKE_UID:-1000}"; exit 0; }'
@@ -117,6 +133,9 @@ _read_prompt() { echo "PROMPT: $1" >> "${OUT}"; eval "$2=\${ANSWER:-}"; }
 _wb_dnf_vendor_repo() { echo "_wb_dnf_vendor_repo $*" >> "${LOG}"; }
 _wb_apt_keyring_pinned() { echo "_wb_apt_keyring_pinned $*" >> "${LOG}"; }
 . "${R}/shell/installers.sh"
+if [ "${REAL_BIN:-0}" != "1" ]; then
+    _containers_gh_binary_install() { echo "BIN $*" >> "${LOG}"; cp "${FAKE_PODMAN}" "${SCN_BIN}/$3"; }
+fi
 
 logged()    { grep -q -- "$1" "${LOG}"; }
 logged_f()  { grep -qF -- "$1" "${LOG}"; }
@@ -144,6 +163,7 @@ case "${SCENARIO}" in
         check "podman/fedora: podman-compose is installed" 'logged "^dnf install -y podman-compose$"'
         check "podman/fedora: no apt-get refresh" '! logged "^apt-get"'
         check "podman/fedora: no terminal, so no podman-docker and no prompt" '! shim_installed && ! out_has PROMPT'
+        check "podman/fedora: podman.socket not enabled without a terminal, command printed" '! logged "enable --now" && out_has "systemctl --user enable --now podman.socket"'
         ;;
     podman-debian)
         install-podman; rc=$?
@@ -172,7 +192,7 @@ case "${SCENARIO}" in
         ;;
     podman-shim-yes)
         install-podman; rc=$?
-        check "podman-docker offered with a terminal and no docker: asked once" '[ "$(grep -c "^PROMPT:" "${OUT}")" = "1" ]'
+        check "podman-docker offered with a terminal and no docker: asked once" '[ "$(grep -c "^PROMPT: podman: no docker command" "${OUT}")" = "1" ]'
         check "podman-docker, answer y: installed" 'shim_installed'
         ;;
     podman-shim-no)
@@ -183,12 +203,12 @@ case "${SCENARIO}" in
         ;;
     podman-shim-docker-present)
         install-podman; rc=$?
-        check "docker binary already there: no podman-docker prompt" '! out_has PROMPT'
+        check "docker binary already there: no podman-docker prompt" '! out_has "PROMPT: podman: no docker command"'
         check "docker binary already there: podman-docker not installed" '! shim_installed'
         ;;
     podman-shim-already)
         install-podman; rc=$?
-        check "podman-docker already installed: no prompt" '! out_has PROMPT'
+        check "podman-docker already installed: no podman-docker prompt" '! out_has "PROMPT: podman: no docker command"'
         ;;
     podman-mac)
         install-podman; rc=$?
@@ -322,6 +342,184 @@ case "${SCENARIO}" in
         install-podman; rc=$?
         check "podman on an unsupported OS: fails" '[ ${rc} -ne 0 ] && out_has "Unsupported OS"'
         ;;
+    podman-socket-yes)
+        install-podman; rc=$?
+        check "podman, terminal, answer y: asks about podman.socket" 'out_has "PROMPT: podman: enable podman.socket for your user?"'
+        check "podman, terminal, answer y: enables it for the user" 'logged "^systemctl --user enable --now podman.socket$"'
+        check "podman, terminal, answer y: says to open a new shell" 'out_has "Open a new shell"'
+        ;;
+    podman-socket-no)
+        install-podman; rc=$?
+        check "podman, terminal, answer n: not enabled" '! logged "enable --now"'
+        check "podman, terminal, answer n: prints the command" 'out_has "systemctl --user enable --now podman.socket"'
+        ;;
+    podman-socket-mac)
+        install-podman; rc=$?
+        check "podman/mac: no podman.socket offer" '! logged "systemctl" && ! out_has "podman.socket"'
+        ;;
+    offer-no-podman)
+        _containers_podman_socket_offer; rc=$?
+        check "offer without podman: returns 0" '[ ${rc} -eq 0 ]'
+        check "offer without podman: runs no systemctl" '! logged "systemctl"'
+        check "offer without podman: says nothing" '[ ! -s "${OUT}" ]'
+        ;;
+    offer-root)
+        _containers_podman_socket_offer; rc=$?
+        check "offer as root: returns 0, runs no systemctl, says nothing" '[ ${rc} -eq 0 ] && ! logged "systemctl" && [ ! -s "${OUT}" ]'
+        ;;
+    offer-docker-socket)
+        _containers_podman_socket_offer; rc=$?
+        check "offer with a Docker daemon socket: returns 0, runs no systemctl, says nothing" '[ ${rc} -eq 0 ] && ! logged "systemctl" && [ ! -s "${OUT}" ]'
+        ;;
+    offer-podman-link)
+        _containers_podman_socket_offer; rc=$?
+        check "offer with only podman-docker's link to podman's socket: it still offers" 'out_has "PROMPT: podman: enable podman.socket"'
+        ;;
+    offer-no-systemd)
+        _containers_podman_socket_offer; rc=$?
+        check "offer without a systemd user session: returns 0" '[ ${rc} -eq 0 ]'
+        check "offer without a systemd user session: prints the command, asks nothing" 'out_has "systemctl --user enable --now podman.socket" && ! out_has PROMPT && ! logged "enable --now"'
+        ;;
+    offer-active)
+        _containers_podman_socket_offer; rc=$?
+        check "offer with podman.socket already active: says nothing, asks nothing" '[ ${rc} -eq 0 ] && [ ! -s "${OUT}" ] && ! logged "enable --now"'
+        ;;
+    offer-no-tty)
+        _containers_podman_socket_offer; rc=$?
+        check "offer without a terminal: returns 0, no prompt, prints the command" '[ ${rc} -eq 0 ] && ! out_has PROMPT && out_has "systemctl --user enable --now podman.socket"'
+        ;;
+    offer-enable-fails)
+        _containers_podman_socket_offer; rc=$?
+        check "offer, enabling fails: still returns 0, with a warning" '[ ${rc} -eq 0 ] && out_has "WARN: podman: could not enable podman.socket"'
+        ;;
+    k9s-fedora)
+        install-k9s; rc=$?
+        check "k9s/fedora: succeeds" '[ ${rc} -eq 0 ]'
+        check "k9s/fedora: upstream release from derailed/k9s, binary k9s" 'logged_f "BIN derailed/k9s /k9s_[Ll]inux_amd64\.tar\.gz\$ k9s"'
+        check "k9s/fedora: no package manager is used" '! logged "^dnf" && ! logged "^pacman"'
+        ;;
+    k9s-debian-arm)
+        install-k9s; rc=$?
+        check "k9s/debian on arm64: the arm64 archive" 'logged_f "BIN derailed/k9s /k9s_[Ll]inux_arm64\.tar\.gz\$ k9s"'
+        ;;
+    k9s-arch-package)
+        install-k9s; rc=$?
+        check "k9s/arch with the package: pacman installs it" 'logged "^pacman -S --needed --noconfirm k9s$"'
+        check "k9s/arch with the package: no release download" '! logged "^BIN"'
+        ;;
+    k9s-arch-nopackage)
+        install-k9s; rc=$?
+        check "k9s/arch without the package: falls back to the release" '[ ${rc} -eq 0 ] && logged "^BIN derailed/k9s"'
+        check "k9s/arch without the package: pacman does not install" '! logged "^pacman -S "'
+        ;;
+    k9s-foreign)
+        install-k9s; rc=$?
+        check "k9s elsewhere on PATH: returns 0" '[ ${rc} -eq 0 ]'
+        check "k9s elsewhere on PATH: left alone, says so" 'out_has "k9s is already installed (" && out_has "leaving it; workbench installs only its own copy"'
+        check "k9s elsewhere on PATH: nothing installed" '! logged "^BIN" && ! logged "^dnf" && ! logged "^pacman" && ! logged "^brew"'
+        ;;
+    k9s-own)
+        install-k9s; rc=$?
+        check "k9s in ~/.local/bin: refreshed from the release" '[ ${rc} -eq 0 ] && logged "^BIN derailed/k9s"'
+        ;;
+    k9s-mac)
+        install-k9s; rc=$?
+        check "k9s/mac: brew installs it" '[ ${rc} -eq 0 ] && logged "^brew install k9s$"'
+        check "k9s/mac: no release download" '! logged "^BIN"'
+        ;;
+    k9s-mac-installed)
+        install-k9s; rc=$?
+        check "k9s/mac, installed and current: no install, no upgrade, succeeds" '[ ${rc} -eq 0 ] && ! logged "^brew install" && ! logged "^brew upgrade"'
+        ;;
+    k9s-mac-outdated)
+        install-k9s; rc=$?
+        check "k9s/mac, installed and outdated: brew upgrades it" '[ ${rc} -eq 0 ] && logged "^brew upgrade k9s$"'
+        ;;
+    k9s-mac-nobrew)
+        install-k9s; rc=$?
+        check "k9s/mac without brew: fails, says how to get Homebrew" '[ ${rc} -ne 0 ] && out_has "brew is required on macOS"'
+        ;;
+    k9s-mac-foreign)
+        install-k9s; rc=$?
+        check "k9s/mac outside the brew prefix: left alone" '[ ${rc} -eq 0 ] && out_has "leaving it" && ! logged "^brew install" && ! logged "^brew upgrade"'
+        ;;
+    k9s-mac-own)
+        install-k9s; rc=$?
+        check "k9s/mac under the brew prefix: ours, so brew keeps it current" '[ ${rc} -eq 0 ] && ! out_has "leaving it" && logged "^brew upgrade k9s$"'
+        ;;
+    k9s-arch-unsupported)
+        install-k9s; rc=$?
+        check "k9s on an unsupported architecture: fails with a message, installs nothing" '[ ${rc} -ne 0 ] && out_has "unsupported architecture" && ! logged "^BIN"'
+        ;;
+    k9s-os)
+        install-k9s; rc=$?
+        check "k9s on an unsupported OS: fails" '[ ${rc} -ne 0 ] && out_has "Unsupported OS"'
+        ;;
+    lazydocker-fedora)
+        install-lazydocker; rc=$?
+        check "lazydocker/fedora: succeeds" '[ ${rc} -eq 0 ]'
+        check "lazydocker/fedora: upstream release from jesseduffield/lazydocker" 'logged_f "BIN jesseduffield/lazydocker /lazydocker_[0-9.]+_[Ll]inux_x86_64\.tar\.gz\$ lazydocker"'
+        ;;
+    lazydocker-offer)
+        install-lazydocker; rc=$?
+        check "lazydocker on Linux with podman: ends with the podman.socket offer" '[ ${rc} -eq 0 ] && out_has "PROMPT: podman: enable podman.socket" && logged "^systemctl --user enable --now podman.socket$"'
+        ;;
+    lazydocker-no-podman)
+        install-lazydocker; rc=$?
+        check "lazydocker on Linux without podman: no offer, no systemctl" '[ ${rc} -eq 0 ] && ! logged "systemctl" && ! out_has PROMPT'
+        ;;
+    lazydocker-foreign)
+        install-lazydocker; rc=$?
+        check "lazydocker elsewhere on PATH: left alone, and the offer still runs" '[ ${rc} -eq 0 ] && out_has "leaving it" && out_has "PROMPT: podman: enable podman.socket"'
+        ;;
+    lazydocker-mac)
+        install-lazydocker; rc=$?
+        check "lazydocker/mac: brew installs it, no podman.socket offer" '[ ${rc} -eq 0 ] && logged "^brew install lazydocker$" && ! logged "systemctl"'
+        ;;
+    lazydocker-arch)
+        install-lazydocker; rc=$?
+        check "lazydocker/arch with the package: pacman installs it" 'logged "^pacman -S --needed --noconfirm lazydocker$"'
+        ;;
+    asset-patterns)
+        _u=https://github.com/x/y/releases/download/v1
+        _match() { printf '%s\n' "$2" | grep -Eq -- "$1"; }
+        WORKBENCH_ARCH=x86_64; _k9s="$(_containers_cli_asset_regex k9s)"; _ld="$(_containers_cli_asset_regex lazydocker)"
+        check "k9s amd64 pattern: picks the Linux amd64 archive" '_match "${_k9s}" "${_u}/k9s_Linux_amd64.tar.gz"'
+        check "k9s amd64 pattern: not arm64, Darwin, the sbom or the checksums" '! _match "${_k9s}" "${_u}/k9s_Linux_arm64.tar.gz" && ! _match "${_k9s}" "${_u}/k9s_Darwin_amd64.tar.gz" && ! _match "${_k9s}" "${_u}/k9s_Linux_amd64.tar.gz.sbom.json" && ! _match "${_k9s}" "${_u}/checksums.sha256"'
+        check "lazydocker x86_64 pattern: picks the Linux x86_64 archive" '_match "${_ld}" "${_u}/lazydocker_0.24.1_Linux_x86_64.tar.gz"'
+        check "lazydocker x86_64 pattern: not arm64, armv6, Darwin or checksums" '! _match "${_ld}" "${_u}/lazydocker_0.24.1_Linux_arm64.tar.gz" && ! _match "${_ld}" "${_u}/lazydocker_0.24.1_Linux_armv6.tar.gz" && ! _match "${_ld}" "${_u}/lazydocker_0.24.1_Darwin_x86_64.tar.gz" && ! _match "${_ld}" "${_u}/checksums.txt"'
+        check "k9s and lazydocker patterns: also match a lowercase os name" '_match "${_k9s}" "${_u}/k9s_linux_amd64.tar.gz" && _match "${_ld}" "${_u}/lazydocker_0.24.1_linux_x86_64.tar.gz"'
+        WORKBENCH_ARCH=aarch64; _k9s="$(_containers_cli_asset_regex k9s)"; _ld="$(_containers_cli_asset_regex lazydocker)"
+        check "arm64 patterns: pick the arm64 archives" '_match "${_k9s}" "${_u}/k9s_Linux_arm64.tar.gz" && _match "${_ld}" "${_u}/lazydocker_0.24.1_Linux_arm64.tar.gz"'
+        check "an unknown architecture has no pattern" '! WORKBENCH_ARCH=riscv64 _containers_cli_asset_regex k9s'
+        ;;
+    is-ours)
+        check "ours: ~/.local/bin on either route" '_containers_cli_is_ours "${HOME}/.local/bin/k9s" binary && _containers_cli_is_ours "${HOME}/.local/bin/k9s" package'
+        check "ours: /usr/bin and /sbin on the package route only" '_containers_cli_is_ours /usr/bin/k9s package && _containers_cli_is_ours /sbin/k9s package && ! _containers_cli_is_ours /usr/bin/k9s binary'
+        check "not ours: a shim or cargo directory" '! _containers_cli_is_ours "${HOME}/.cargo/bin/k9s" package && ! _containers_cli_is_ours /home/u/.local/share/mise/shims/k9s binary'
+        ;;
+    gh-no-digest)
+        _wb_gh_release_asset_url() { echo "https://example.invalid/k9s_Linux_amd64.tar.gz"; }
+        _wb_gh_asset_digest() { :; }
+        _wb_fetch_verified() { echo "FETCH $*" >> "${LOG}"; }
+        _containers_gh_binary_install derailed/k9s 'k9s' k9s; rc=$?
+        check "release without a published SHA-256: refused" '[ ${rc} -ne 0 ] && out_has "no published SHA-256" && out_has "refusing to install"'
+        check "release without a published SHA-256: nothing downloaded" '! logged "^FETCH"'
+        ;;
+    gh-no-tar)
+        # HOSTBIN has no tar: the helper names it before it downloads.
+        _wb_gh_release_asset_url() { echo "https://example.invalid/k9s_Linux_amd64.tar.gz"; }
+        _wb_gh_asset_digest() { echo 0000000000000000000000000000000000000000000000000000000000000000; }
+        _wb_fetch_verified() { echo "FETCH $*" >> "${LOG}"; }
+        _containers_gh_binary_install derailed/k9s 'k9s' k9s; rc=$?
+        check "no tar: fails naming tar, nothing downloaded" '[ ${rc} -ne 0 ] && out_has "k9s: tar is required to unpack" && ! logged "^FETCH"'
+        ;;
+    gh-no-asset)
+        _wb_gh_release_asset_url() { :; }
+        _wb_fetch_verified() { echo "FETCH $*" >> "${LOG}"; }
+        _containers_gh_binary_install derailed/k9s 'k9s' k9s; rc=$?
+        check "no matching release asset: fails with a message, nothing downloaded" '[ ${rc} -ne 0 ] && out_has "no release asset matching" && ! logged "^FETCH"'
+        ;;
     installed-real)
         check "installed-docker: true for the real Docker CLI" 'installed-docker'
         ;;
@@ -335,6 +533,12 @@ case "${SCENARIO}" in
     installed-podman)
         check "installed-podman: true with a podman binary" 'installed-podman'
         ;;
+    installed-cli-none)
+        check "installed-k9s and installed-lazydocker: false without the binaries" '! installed-k9s && ! installed-lazydocker'
+        ;;
+    installed-cli)
+        check "installed-k9s and installed-lazydocker: true with the binaries" 'installed-k9s && installed-lazydocker'
+        ;;
 esac
 EOF
 
@@ -346,13 +550,36 @@ EOF
 # pacman/brew queries. SUBUID_CONTENT/SUBGID_CONTENT replace the id ranges.
 run_scenario() {
     local _name="$1"; shift
-    local _home="${WORK}/home-${_name}" _bin="${WORK}/home-${_name}/bin" _out _line _f _env
+    local _home="${WORK}/home-${_name}" _bin="${WORK}/home-${_name}/bin" _out _line _f _env _path _socks
     mkdir -p "${_bin}"
     for _f in "${FAKES}"/*; do ln -s "${_f}" "${_bin}/${_f##*/}"; done
     rm -f "${_bin}/podman"
     _env=" $* "
     case "${_env}" in *" HAVE_DOCKER=1 "*) cp "${DOCKER_TEMPLATE}" "${_bin}/docker" ;; esac
     case "${_env}" in *" HAVE_PODMAN=1 "*) ln -s "${FAKES}/podman" "${_bin}/podman" ;; esac
+    case "${_env}" in *" NO_BREW=1 "*) rm -f "${_bin}/brew" ;; esac
+    _path="${_bin}:${HOSTBIN}"
+    # FOREIGN_CLI=<name>: a binary somewhere this installer would not put one.
+    # OWN_CLI=<name>: one in ~/.local/bin, first on PATH.
+    for _f in $(printf '%s\n' "$@" | sed -n 's/^FOREIGN_CLI=//p'); do cp "${FAKES}/podman" "${_bin}/${_f}"; done
+    for _f in $(printf '%s\n' "$@" | sed -n 's/^OWN_CLI=//p'); do
+        mkdir -p "${_home}/.local/bin"; cp "${FAKES}/podman" "${_home}/.local/bin/${_f}"
+        _path="${_home}/.local/bin:${_path}"
+    done
+    # DOCKER_SOCK=1: a real Docker daemon socket; DOCKER_SOCK=link: podman's
+    # own socket, reached through a podman-docker style link.
+    _socks="${WORK}/nosock"
+    case "${_env}" in
+        *" DOCKER_SOCK=1 "*)
+            mkdir -p "${_home}/run"
+            python3 -I -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1])' "${_home}/run/docker.sock" || return 1
+            _socks="${_home}/run/docker.sock" ;;
+        *" DOCKER_SOCK=link "*)
+            mkdir -p "${_home}/run" "${_home}/run-podman/podman"
+            python3 -I -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1])' "${_home}/run-podman/podman/podman.sock" || return 1
+            ln -s "${_home}/run-podman/podman/podman.sock" "${_home}/run/docker.sock"
+            _socks="${_home}/run/docker.sock" ;;
+    esac
     : > "${_home}/installed"
     for _f in $(printf '%s\n' "$@" | sed -n 's/^INSTALLED_PKGS=//p'); do echo "${_f}" >> "${_home}/installed"; done
     printf '%s\n' "tester:100000:65536" > "${_home}/subuid"
@@ -361,9 +588,10 @@ run_scenario() {
         && printf '%b\n' "$(printf '%s\n' "$@" | sed -n 's/^SUBUID_CONTENT=//p')" > "${_home}/subuid"
     printf '%s\n' "$@" | sed -n 's/^SUBGID_CONTENT=//p' | grep . > /dev/null \
         && printf '%b\n' "$(printf '%s\n' "$@" | sed -n 's/^SUBGID_CONTENT=//p')" > "${_home}/subgid"
-    _out="$(env -i HOME="${_home}" PATH="${_bin}:${HOSTBIN}" REPO_ROOT="${REPO_ROOT}" \
+    _out="$(env -i HOME="${_home}" PATH="${_path}" REPO_ROOT="${REPO_ROOT}" \
         SCENARIO="${_name}" LOG="${_home}/calls.log" INSTALLED="${_home}/installed" \
         SCN_BIN="${_bin}" DOCKER_TEMPLATE="${DOCKER_TEMPLATE}" FAKE_PODMAN="${FAKES}/podman" FAIL_ON="" \
+        BREW_OUTDATED="" BREW_PREFIX="" SOCKET_ACTIVE="" _CONTAINERS_DOCKER_SOCKETS="${_socks}" \
         WORKBENCH_OS=Linux WORKBENCH_DISTRO=rhel WORKBENCH_ARCH=x86_64 \
         _CONTAINERS_OS_RELEASE="${OSREL}/fedora" \
         _CONTAINERS_SUBUID_FILE="${_home}/subuid" _CONTAINERS_SUBGID_FILE="${_home}/subgid" \
@@ -419,7 +647,53 @@ run_scenario docker-mac-upgrade   "${MAC[@]}" INSTALLED_PKGS=docker
 run_scenario docker-suse          WORKBENCH_DISTRO=suse
 run_scenario docker-os            WORKBENCH_OS=Plan9
 
+# podman.socket offer
+run_scenario podman-socket-yes    TTY=1 ANSWER=y
+run_scenario podman-socket-no     TTY=1 ANSWER=n
+run_scenario podman-socket-mac    "${MAC[@]}" TTY=1 ANSWER=y
+run_scenario offer-no-podman      TTY=1 ANSWER=y
+run_scenario offer-root           HAVE_PODMAN=1 TTY=1 ANSWER=y FAKE_UID=0
+run_scenario offer-no-systemd     HAVE_PODMAN=1 TTY=1 ANSWER=y SYSTEMD_USER_RC=1
+run_scenario offer-active         HAVE_PODMAN=1 TTY=1 ANSWER=y SOCKET_ACTIVE=1
+run_scenario offer-no-tty         HAVE_PODMAN=1
+run_scenario offer-enable-fails   HAVE_PODMAN=1 TTY=1 ANSWER=y 'FAIL_ON=enable --now'
+if command -v python3 &>/dev/null; then
+    run_scenario offer-docker-socket HAVE_PODMAN=1 TTY=1 ANSWER=y DOCKER_SOCK=1
+    run_scenario offer-podman-link   HAVE_PODMAN=1 TTY=1 ANSWER=n DOCKER_SOCK=link
+else
+    echo "SKIP: python3 not installed (it creates the Docker socket)"
+fi
+
+# k9s and lazydocker
+run_scenario k9s-fedora
+run_scenario k9s-debian-arm       "${DEBIAN[@]}" WORKBENCH_ARCH=aarch64
+run_scenario k9s-arch-package     "${ARCH[@]}"
+run_scenario k9s-arch-nopackage   "${ARCH[@]}" 'FAIL_ON=-Si'
+run_scenario k9s-foreign          FOREIGN_CLI=k9s
+run_scenario k9s-own              OWN_CLI=k9s
+run_scenario k9s-mac              "${MAC[@]}"
+run_scenario k9s-mac-installed    "${MAC[@]}" INSTALLED_PKGS=k9s FOREIGN_CLI=k9s BREW_PREFIX="${WORK}/home-k9s-mac-installed"
+run_scenario k9s-mac-outdated     "${MAC[@]}" INSTALLED_PKGS=k9s FOREIGN_CLI=k9s BREW_PREFIX="${WORK}/home-k9s-mac-outdated" BREW_OUTDATED=k9s
+run_scenario k9s-mac-nobrew       "${MAC[@]}" NO_BREW=1
+run_scenario k9s-mac-foreign      "${MAC[@]}" FOREIGN_CLI=k9s
+run_scenario k9s-mac-own          "${MAC[@]}" INSTALLED_PKGS=k9s FOREIGN_CLI=k9s BREW_PREFIX="${WORK}/home-k9s-mac-own" BREW_OUTDATED=k9s
+run_scenario k9s-arch-unsupported WORKBENCH_ARCH=riscv64
+run_scenario k9s-os               WORKBENCH_OS=Plan9
+run_scenario lazydocker-fedora
+run_scenario lazydocker-offer     HAVE_PODMAN=1 TTY=1 ANSWER=y
+run_scenario lazydocker-no-podman TTY=1 ANSWER=y
+run_scenario lazydocker-foreign   HAVE_PODMAN=1 TTY=1 ANSWER=n FOREIGN_CLI=lazydocker
+run_scenario lazydocker-mac       "${MAC[@]}" TTY=1 ANSWER=y
+run_scenario lazydocker-arch      "${ARCH[@]}"
+run_scenario asset-patterns
+run_scenario is-ours
+run_scenario gh-no-digest         REAL_BIN=1
+run_scenario gh-no-tar            REAL_BIN=1
+run_scenario gh-no-asset          REAL_BIN=1
+
 # installed-*
+run_scenario installed-cli-none
+run_scenario installed-cli        FOREIGN_CLI=k9s FOREIGN_CLI=lazydocker
 run_scenario installed-real       HAVE_DOCKER=1
 run_scenario installed-shim       "${SHIM[@]}"
 run_scenario installed-none

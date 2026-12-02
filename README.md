@@ -28,8 +28,11 @@ wb add containers
   A kubectl installed elsewhere (Homebrew, a distro package) is left alone.
 - kubectl shell completions (version-stamped cache).
 - Installers, via `wb tools install <name>` (and `wb tools upgrade <name>`):
-  `docker`, `podman`, `helm`, and `kubectl` (latest stable, through
-  `set-kubectl -l`).
+  `docker`, `podman`, `helm`, `kubectl` (latest stable, through
+  `set-kubectl -l`), `k9s` and `lazydocker`.
+- `DOCKER_HOST` on a host with rootless podman and no Docker, so Docker-API
+  tools find podman. See
+  [Docker-API tools on a podman-only host](#docker-api-tools-on-a-podman-only-host).
 - Compose stacks (`stack-new`, `stack-import`, `stack-list`, `stack-info`,
   `stack-up`, `stack-down`, `stack-logs`, `stack-edit`, `stack-compose`,
   `stack-path`, `stack-rm`, `stack-help`): one folder per compose project
@@ -73,6 +76,63 @@ Supported: Fedora/RHEL (dnf), Debian/Ubuntu (apt), Arch (pacman) and macOS
 - macOS: `podman` and `podman-compose` through brew. Podman runs containers in
   a VM there, so run `podman machine init && podman machine start` once; the
   installer does not.
+
+## k9s and lazydocker
+
+`wb tools install k9s` and `wb tools install lazydocker`. Running the same
+command again upgrades.
+
+| Host | Route |
+|---|---|
+| macOS | Homebrew (`brew install`, or `brew upgrade` when it is outdated) |
+| Arch | pacman, when the repositories have the package; otherwise the upstream release |
+| Other Linux | The latest upstream release, into `~/.local/bin` |
+
+The upstream release is checked against the SHA-256 GitHub publishes for it
+before it is unpacked. If GitHub publishes none for that file, nothing is
+installed. Fedora, Debian and SUSE use the release even where a distro package
+exists, so every distro gets the same current version without a third-party
+repository.
+
+A `k9s` or `lazydocker` already on your PATH that workbench did not install
+(a distro package on a host that uses the release route, a `mise` shim,
+`~/.cargo/bin`) is left alone, with a message saying so. On macOS and Linux
+with a package route, a copy from the package manager is workbench's own.
+
+On Linux, `wb tools install lazydocker` ends with the `podman.socket` offer
+described below.
+
+## Docker-API tools on a podman-only host
+
+lazydocker, docker-compose, testcontainers and other Docker-API clients look
+for `/var/run/docker.sock`, or follow `DOCKER_HOST`. On a host with rootless
+podman and no Docker daemon they find nothing. podman serves the Docker API
+on `$XDG_RUNTIME_DIR/podman/podman.sock` once your user's `podman.socket`
+unit is enabled.
+
+workbench sets `DOCKER_HOST=unix://$XDG_RUNTIME_DIR/podman/podman.sock` when
+all of these hold:
+
+- the host is Linux (on macOS, `podman machine` handles this);
+- `podman` is on PATH, and that socket exists;
+- `DOCKER_HOST` and `DOCKER_CONTEXT` are both unset. A value of your own,
+  in `settings.sh` or the environment, always wins;
+- no Docker daemon socket exists: `/var/run/docker.sock`, `/run/docker.sock`
+  or `$XDG_RUNTIME_DIR/docker.sock` (rootless Docker). A link from one of
+  those into podman's own socket, which the `podman-docker` package creates,
+  is not a Docker daemon.
+
+It is not set while the socket is missing, so tools behave as they did before.
+
+To turn the socket on, `wb tools install podman` and
+`wb tools install lazydocker` offer to run
+`systemctl --user enable --now podman.socket`. They ask only with a terminal,
+only on Linux, and only when podman is installed, you are not root and no
+Docker daemon socket exists. Without a systemd user session they print the
+command instead. Open a new shell afterwards.
+
+To switch the `DOCKER_HOST` setting off, set `WORKBENCH_CONTAINERS_DOCKER_HOST=off`
+in `~/.config/workbench/local/settings.sh`.
 
 ## Stacks
 

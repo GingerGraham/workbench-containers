@@ -56,6 +56,53 @@ if _containers_docker_shim_ok; then
     workbench_alias_define docker containers "podman"
 fi
 
+# ── Docker API on podman-only hosts (workbench-core D139) ─────────────────────
+# Docker-API clients (lazydocker, docker-compose, testcontainers) find no
+# daemon on a host with rootless podman and no Docker. podman serves the
+# same API on the user's podman.socket, so point DOCKER_HOST at it — only
+# when nothing else is configured and no Docker daemon socket exists.
+# WORKBENCH_CONTAINERS_DOCKER_HOST=off disables this. Runs no programs
+# unless a docker.sock exists (then one readlink).
+
+# _containers_docker_daemon_socket — true when a Docker daemon socket
+# exists. A link to podman's own socket doesn't count: the podman-docker
+# package links /run/docker.sock to the rootful podman socket, and
+# $XDG_RUNTIME_DIR/docker.sock to the rootless one (podman's
+# podman-docker.conf is installed as a system and a user tmpfiles.d entry).
+# Rootless-first, as for stacks (D129). _CONTAINERS_DOCKER_SOCKETS overrides
+# the system paths, for tests; it is split on spaces, so test paths must not
+# contain any. The loop peels one word at a time because zsh does not
+# word-split an unquoted expansion.
+_containers_docker_daemon_socket() {
+    local rest="${_CONTAINERS_DOCKER_SOCKETS:-/var/run/docker.sock /run/docker.sock}" sock
+    if [[ -n "${XDG_RUNTIME_DIR:-}" ]]; then
+        rest="${rest} ${XDG_RUNTIME_DIR}/docker.sock"
+    fi
+    while [[ -n "${rest}" ]]; do
+        sock="${rest%% *}"
+        if [[ "${rest}" == *" "* ]]; then rest="${rest#* }"; else rest=""; fi
+        [[ -n "${sock}" && -S "${sock}" ]] || continue
+        case "$(readlink "${sock}" 2>/dev/null)" in
+            */podman/podman.sock) continue ;;
+        esac
+        return 0
+    done
+    return 1
+}
+
+_containers_podman_docker_host_wanted() {
+    [[ "${WORKBENCH_OS}" == "Linux" ]] || return 1
+    [[ "${WORKBENCH_CONTAINERS_DOCKER_HOST:-auto}" == "auto" ]] || return 1
+    [[ -z "${DOCKER_HOST:-}" && -z "${DOCKER_CONTEXT:-}" ]] || return 1
+    command -v podman >/dev/null 2>&1 || return 1
+    _containers_docker_daemon_socket && return 1
+    [[ -n "${XDG_RUNTIME_DIR:-}" && -S "${XDG_RUNTIME_DIR}/podman/podman.sock" ]]
+}
+
+if _containers_podman_docker_host_wanted; then
+    export DOCKER_HOST="unix://${XDG_RUNTIME_DIR}/podman/podman.sock"
+fi
+
 # True when the real docker CLI has the compose plugin. Looks for the plugin
 # file instead of running `docker compose version`, which would start the
 # docker CLI on every shell start. The directories are where Docker's own
