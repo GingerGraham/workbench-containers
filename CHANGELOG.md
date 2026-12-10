@@ -4,6 +4,10 @@ All notable changes to `workbench-containers` are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- Opening a shell no longer makes the distro offer to install `kubectl` when it isn't installed (Fedora's PackageKit prompt).
+
 ## [0.9.1] - 2026-12-08
 
 ### Changed

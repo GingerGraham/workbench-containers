@@ -32,9 +32,14 @@ _containers_kubectl_completion_rearm() {
 
 # --client prevents any contact with the API server.
 # Parse the clientVersion.gitVersion field directly from JSON — no jq required.
-_kc_version="$(kubectl version --client -o json 2>/dev/null \
-    | grep '"gitVersion"' | head -1 \
-    | sed 's/.*"gitVersion": *"\([^"]*\)".*/\1/')"
+# command -v first: running a missing tool hands control to the distro's
+# command-not-found handler, which on Fedora asks to install it (D151).
+_kc_version=""
+if command -v kubectl &>/dev/null; then
+    _kc_version="$(kubectl version --client -o json 2>/dev/null \
+        | grep '"gitVersion"' | head -1 \
+        | sed 's/.*"gitVersion": *"\([^"]*\)".*/\1/')"
+fi
 
 if [[ -n "${_kc_version}" ]]; then
     _kc_cache="${_kc_cache_dir}/kubectl.${WORKBENCH_SHELL}.${_kc_version}.sh"
