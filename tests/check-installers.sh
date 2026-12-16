@@ -482,7 +482,7 @@ case "${SCENARIO}" in
         ;;
     asset-patterns)
         _u=https://github.com/x/y/releases/download/v1
-        _match() { printf '%s\n' "$2" | grep -Eq -- "$1"; }
+        _match() { grep -Eq -- "$1" <<< "$2"; }
         WORKBENCH_ARCH=x86_64; _k9s="$(_containers_cli_asset_regex k9s)"; _ld="$(_containers_cli_asset_regex lazydocker)"
         check "k9s amd64 pattern: picks the Linux amd64 archive" '_match "${_k9s}" "${_u}/k9s_Linux_amd64.tar.gz"'
         check "k9s amd64 pattern: not arm64, Darwin, the sbom or the checksums" '! _match "${_k9s}" "${_u}/k9s_Linux_arm64.tar.gz" && ! _match "${_k9s}" "${_u}/k9s_Darwin_amd64.tar.gz" && ! _match "${_k9s}" "${_u}/k9s_Linux_amd64.tar.gz.sbom.json" && ! _match "${_k9s}" "${_u}/checksums.sha256"'
