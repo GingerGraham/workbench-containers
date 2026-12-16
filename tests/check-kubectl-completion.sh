@@ -81,7 +81,7 @@ run_zsh() {
 
 expect() {
     local description="$1" output="$2" wanted="$3"
-    if printf '%s\n' "${output}" | grep -qx -- "${wanted}"; then
+    if grep -qx -- "${wanted}" <<< "${output}"; then
         ok "${description}"
     else
         fail "${description} (wanted '${wanted}', got: $(printf '%s' "${output}" | tr '\n' ' '))"
@@ -123,7 +123,7 @@ home="${WORK}/home-bash"
 mkdir -p "${home}"
 out="$(env -i HOME="${home}" PATH="${BIN}" WORKBENCH_SHELL=bash \
     "${BASH}" -c "source '${COMPLETION}'; complete -p k 2>&1")"
-if printf '%s' "${out}" | grep -q -- '-F __start_kubectl k'; then
+if grep -q -- '-F __start_kubectl k' <<< "${out}"; then
     ok "bash: the k alias completes with __start_kubectl"
 else
     fail "bash: the k alias completes with __start_kubectl (got: ${out})"
