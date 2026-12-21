@@ -93,14 +93,21 @@ expect "no compinit anywhere: kubectl is registered" "${out}" "KUBECTL:_kubectl"
 expect "no compinit anywhere: the file initialised completion (compdef exists)" "${out}" "COMPDEF:1"
 expect "no compinit anywhere: the one-shot hook removed itself" "${out}" "HOOK:gone"
 
+# The scenarios below call compinit with -u. Without it, compinit runs its
+# security audit and aborts in a non-interactive shell when a directory on
+# fpath is group- or world-writable. GitHub's ubuntu-26.04 runner image has
+# /usr/share/zsh and /usr/share/zsh/vendor-completions at mode 777, so a plain
+# compinit leaves compdef undefined there. -u accepts those directories without
+# prompting. The module's own code uses compinit -C, which skips the audit.
+
 out="$(run_zsh after "source ${COMPLETION}
 autoload -Uz compinit
-compinit")"
+compinit -u")"
 expect "user compinit AFTER the file: kubectl is registered again" "${out}" "KUBECTL:_kubectl"
 expect "user compinit AFTER the file: the one-shot hook removed itself" "${out}" "HOOK:gone"
 
 out="$(run_zsh before "autoload -Uz compinit
-compinit
+compinit -u
 source ${COMPLETION}")"
 expect "user compinit BEFORE the file: kubectl is registered" "${out}" "KUBECTL:_kubectl"
 expect "user compinit BEFORE the file: the one-shot hook removed itself" "${out}" "HOOK:gone"
