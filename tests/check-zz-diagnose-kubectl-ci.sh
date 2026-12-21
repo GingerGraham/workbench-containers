@@ -22,6 +22,14 @@ for _t in mv ls cp rm mkdir; do
     "${_p}" --version 2>&1 | head -1
 done
 
+section "zsh directory ownership and modes (compaudit)"
+ls -ldn /usr/share/zsh /usr/share/zsh/vendor-completions /usr/share/zsh/vendor-functions /usr/share/zsh/functions /usr/share/zsh/functions/Completion /usr/local/share/zsh/site-functions 2>&1
+stat -c '%n owner=%U(%u) group=%G(%g) mode=%a' /usr/share/zsh /usr/share/zsh/vendor-completions 2>&1
+echo "whoami: $(id)"; umask
+ls -ld /usr/share /usr 2>&1
+ls -l /usr/share/zsh/vendor-completions 2>&1 | head -5
+dpkg -S /usr/share/zsh/vendor-completions 2>&1 | head -2
+
 WORK="$(mktemp -d)"
 trap 'rm -rf "${WORK}"' EXIT
 BIN="${WORK}/bin"
