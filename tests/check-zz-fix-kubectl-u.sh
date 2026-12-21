@@ -95,7 +95,7 @@ expect "no compinit anywhere: the one-shot hook removed itself" "${out}" "HOOK:g
 
 out="$(run_zsh after "source ${COMPLETION}
 autoload -Uz compinit
-compinit")"
+compinit -u")"
 expect "user compinit AFTER the file: kubectl is registered again" "${out}" "KUBECTL:_kubectl"
 expect "user compinit AFTER the file: the one-shot hook removed itself" "${out}" "HOOK:gone"
 
